@@ -1,0 +1,9 @@
+name: bcl-compare
+
+channels:
+  - conda-forge
+  - bioconda
+
+dependencies:
+  - python=3.12
+  - snakemake=7.24.0

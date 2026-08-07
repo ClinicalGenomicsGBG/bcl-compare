@@ -1,10 +1,13 @@
 import argparse
 from pathlib import Path
-import gzip
 from difflib import SequenceMatcher
 import re
 import time
 import json
+import subprocess
+from compare_reads import main as compare_reads
+import os
+
 
 class Sample:
     def __init__(self, name):
@@ -51,79 +54,6 @@ class Sample:
         return self.length_diff_reads
 
 
-def fastq_reader(fastq_file, n_reads):
-    with gzip.open(fastq_file, "rt") as f:
-        i = 0
-
-        while n_reads == 0 or i < n_reads:
-            header = f.readline().rstrip()
-
-            if not header:
-                break
-
-            sequence = f.readline().rstrip()
-            f.readline()
-            quality = f.readline().rstrip()
-
-            yield header.split()[0], sequence, quality
-            
-            i += 1
-
-def compare_reads(sample, convert_file, bcl2fastq_file, read_direction, n_reads):
-    start = time.time()
-    message_printed = False
-
-    for convert, bcl2fastq in zip(
-        fastq_reader(convert_file, n_reads),
-        fastq_reader(bcl2fastq_file, n_reads),
-    ):
-        convert_name, convert_seq, convert_qual = convert
-        bcl_name, bcl_seq, bcl_qual = bcl2fastq
-        if convert_name != bcl_name:
-            raise ValueError(
-                f"Read order differs: {convert_name} != {bcl_name}"
-            )
-        sample.stats[read_direction]["read_count"] += 1
-
-        if len(convert_seq) != len(bcl_seq):
-            sample.length_diff_reads[bcl_name] = {
-                    "read_direction": read_direction,
-                    "convert": convert_seq,
-                    "convert_qual": convert_qual,
-                    "bcl2fastq": bcl_seq,
-                    "bcl2fastq_qual": bcl_qual,
-                    }
-            sample.stats[read_direction]["length_diff_count"] += 1
-            continue
-
-        base_match = 0
-        qual_match = 0
-        string_length = 0
-        for x, convert_base in enumerate(convert_seq):
-            convert_base_qual = convert_qual[x]
-            bcl_base = bcl_seq[x]
-            bcl_base_qual = bcl_qual[x]
-
-            if convert_base == bcl_base:
-                base_match += 1
-            if convert_base_qual == bcl_base_qual:
-                qual_match += 1
-
-            string_length += 1
-            
-        base_ratio = base_match / string_length
-        qual_ratio = qual_match / string_length
-
-        sample.stats[read_direction]["base_match_count"] += 1 if base_ratio == 1.0 else 0
-        sample.stats[read_direction]["qual_match_count"] += 1 if qual_ratio == 1.0 else 0
-        
-        if not message_printed and time.time() - start > 10:
-            print(f"Comparing {read_direction}-reads from sample: {sample}")
-            message_printed = True
-        if sample.stats[read_direction]["read_count"]  % 10000000 == 0:
-            print(f"Parsed {sample.stats[read_direction]["read_count"]} reads")
-        
-
 def setup_files_and_samples(bcl_dir, convert_dir):
     samples = {}
 
@@ -158,28 +88,73 @@ def setup_files_and_samples(bcl_dir, convert_dir):
     return samples
 
 
-def process_samples(samples, n_reads, one_direction):
+def process_samples(samples, one_direction):
+    samples_dict = {}
+
     reads = ('R1',) if args.one_direction else ('R1','R2')
-    proc_start = time.perf_counter() 
     for sample in samples.values():
         for read in reads:
-            sample_start = time.perf_counter()
             convert_file = sample.convert.get(read)
             bcl2fastq_file = sample.bcl2fastq.get(read)
             if convert_file and bcl2fastq_file:
-                compare_reads(sample, convert_file, bcl2fastq_file, read, n_reads)
-            elapsed = time.perf_counter() - sample_start
-            if elapsed > 120:
-                elapsed = elapsed / 60
-                print(f"Time taken for {read}: {elapsed:.2f} minutes")
-                print("-------------------------------")
+                samples_dict[f"{sample}_{read}"] = {
+                    "convert": str(convert_file),
+                    "bcl2fastq": str(bcl2fastq_file),
+                }
+            else:
+                print(f"Cant find matching {read}-files for {sample}")
+    return samples_dict
 
-    elapsed = round(time.perf_counter() - sample_start, 2)
-    unit = "seconds"
-    if elapsed > 120:
-        elapsed / 60
-        unit = "minutes"
-    print (f'Done in {elapsed} {unit}')
+
+def run_snakemake(samples_dict, run_dir, n_reads):
+    
+    with open(f"{args.run_dir}/samples.json", "w") as f:
+        json.dump(samples_dict, f, indent=2)
+    
+    cluster_args = [
+        "qsub",
+        "-q", "development.q",
+        "-pe", "mpi", "1",
+        "-N", "bcl_compare_{wildcards.sample}",
+        "-o", str(args.run_dir / "logs" / "{wildcards.sample}.stdout"),
+        "-e", str(args.run_dir / "logs" / "{wildcards.sample}.stderr"),
+        "run_compare.sh",
+    ]
+    subprocess.run(
+        [
+            "snakemake",
+            "--jobs", "100",
+            "--latency-wait", "60",
+            "--cluster", " ".join(cluster_args),
+            "--config",
+            f"n_reads={n_reads}",
+            f"run_dir={run_dir}",
+        ],
+        check=True,
+        )
+
+
+def finalize_results(run_dir, samples=None):
+    if samples is None:
+        samples = {}
+
+        for json_file in (run_dir / "results").glob("*.json"):
+            sample_name, _ = json_file.stem.rsplit("_", 1)
+            samples[sample_name] = Sample(sample_name)
+
+    results = {}
+
+    for json_file in (run_dir / "results").glob("*.json"):
+        sample_name, read = json_file.stem.rsplit("_", 1)
+
+        with open(json_file) as f:
+            results = json.load(f)
+
+        sample = samples[sample_name]
+        sample.stats[read] = results
+
+    return samples
+
 
 def print_results(samples):
     print(
@@ -220,13 +195,13 @@ def print_results(samples):
             )
 
 
-def save_diff_reads(samples):
+def save_diff_reads(samples, run_dir):
     data = {
             sample.name: sample.to_json()
             for sample in samples.values()
             if sample.length_diff_reads
             }
-    with open("length_diff_reads.json", "w") as f:
+    with open(f"{run_dir}/length_diff_reads.json", "w") as f:
         json.dump(data, f, indent=2)
 
 
@@ -234,27 +209,38 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
 
-    parser.add_argument("-b", "--bcl2fastq-dir", type=Path, required=True)
-    parser.add_argument("-c", "--convert-dir", type=Path, required=True)
-    parser.add_argument("-n", "--n-reads", type=int, default=10000, help='Number of reads per file to compare. 0 to disable if the whole file')
-    parser.add_argument("-o", "--one_direction", default=False, action="store_true",help="Compare R1-files only")
+    parser.add_argument("-b", "--bcl2fastq-dir", type=Path, help='Directory with bcl2fastq fastq-files')
+    parser.add_argument("-c", "--convert-dir", type=Path, help='Directory with bcl-convert fastq-files')
+    parser.add_argument("-o", "--run-dir", type=Path, default=Path.cwd(), help='help="Output directory (default: current working directory)')
+    parser.add_argument("-n", "--n-reads", type=int, default=100000, help='Number of reads per file to compare. 0 to disable and compare the whole file')
+    parser.add_argument("-d", "--one_direction", default=False, action="store_true",help="Compare R1-files only")
     parser.add_argument("-s", "--save_reads", default=False, action="store_true", help="Save a file with reads of different length")
+    parser.add_argument("-f", "--finalize_only", default=False, action="store_true", help="Output results from a previous analysis only")
 
     args = parser.parse_args()
 
-    print('Finding samples and files...')
-    print()
-    samples = setup_files_and_samples(args.bcl2fastq_dir, args.convert_dir)
-    print(f"Found {len(samples)} samples")
-    print()
-    print(f"Processing samples...")
-    print("======================")
-    process_samples(samples, args.n_reads, args.one_direction)
-    print()
-    print()
-    if args.save_reads:
-        print("Saving reads of different length to file")
-        save_diff_reads(samples)
-    print()
-    print_results(samples)
+    if args.bcl2fastq_dir and args.convert_dir and not args.finalize_only:
+        print('Finding samples and files...\n')
+        samples = setup_files_and_samples(args.bcl2fastq_dir, args.convert_dir)
+        print(f"Found {len(samples)} samples\n")
+
+        print(f"Preparing samples...\n")
+        samples_dict = process_samples(samples, args.one_direction)
+
+        print(f"Making output directories in {args.run_dir}\n")
+        (args.run_dir / "results").mkdir(parents=True, exist_ok=True)
+        (args.run_dir / "logs").mkdir(parents=True, exist_ok=True)
+
+        print(f"Processing samples...")
+        print("======================")
+        run_snakemake(samples_dict, args.run_dir, args.n_reads)
+        print("Done!\n")
     
+    print("Finalizing results\n")
+    samples = finalize_results(args.run_dir)
+
+    if args.save_reads:
+        print("Saving reads of different length to file\n")
+        save_diff_reads(samples, args.run_dir)
+
+    print_results(samples)
