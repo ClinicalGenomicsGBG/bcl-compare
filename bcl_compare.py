@@ -14,22 +14,7 @@ class Sample:
         self.name = name
         self.bcl2fastq = {}
         self.convert = {}
-        self.length_diff_reads = {}
-
-        self.stats = {
-            "R1": {
-                "read_count": 0,
-                "base_match_count": 0,
-                "qual_match_count": 0,
-                "length_diff_count": 0,
-            },
-            "R2": {
-                "read_count": 0,
-                "base_match_count": 0,
-                "qual_match_count": 0,
-                "length_diff_count": 0,
-            },
-        }
+        self.stats = {}
 
     def __repr__(self):
         return (self.name)
@@ -50,8 +35,20 @@ class Sample:
         stats = self.stats[read]
         return stats["length_diff_count"] / stats["read_count"] if stats["length_diff_count"] != 0 else 0
 
+    def length_percentages(self, read, source):
+        counts = self.stats.get(read, {}).get(
+            "length_counts", {}
+        ).get(source, {})
+
+        total = sum(counts.values())
+
+        return {
+            int(length): count / total * 100
+            for length, count in counts.items()
+        } if total else {}
+
     def to_json(self):
-        return self.length_diff_reads
+        return self.stats.length_diff_reads
 
 
 def setup_files_and_samples(bcl_dir, convert_dir):
@@ -107,10 +104,10 @@ def process_samples(samples, one_direction):
 
 
 def run_snakemake(samples_dict, run_dir, n_reads):
-    
+ 
     with open(f"{args.run_dir}/samples.json", "w") as f:
         json.dump(samples_dict, f, indent=2)
-    
+
     cluster_args = [
         "qsub",
         "-q", "development.q",
@@ -157,21 +154,65 @@ def finalize_results(run_dir, samples=None):
 
 
 def print_results(samples):
-    print(
+    threshold = 5
+
+    length_data = {
+        (sample.name, read): {
+            source: sample.length_percentages(read, source)
+            for source in ("convert", "bcl2fastq")
+        }
+        for sample in samples.values()
+        for read in ("R1", "R2")
+    }
+
+    lengths = sorted(
+        {
+            length
+            for sources in length_data.values()
+            for counts in sources.values()
+            for length, percentage in counts.items()
+            if percentage > threshold
+        },
+        reverse=True,
+    )
+
+    overflow_lengths = [
+        length
+        for sources in length_data.values()
+        for counts in sources.values()
+        for length, percentage in counts.items()
+        if percentage <= threshold
+    ]
+
+    overflow_header = f"<={max(overflow_lengths)}" if overflow_lengths else "Other"
+    length_width = 12 * (len(lengths) + 1)
+
+    base_headers = (
         f"{'Sample':<20} {'Read':<5} {'Reads':>10} "
         f"{'Length':>6} {'Diff %':>8} "
         f"{'Compared':>10} "
         f"{'Sequence':>12} {'Seq %':>8} "
-        f"{'Quality':>12} {'Qual %':>8}"
+        f"{'Quality':>12} {'Qual %':>8} "
     )
+
+    print(
+        base_headers
+        + f"{'Read length distribution':^{length_width}}"
+    )
+
+    length_headers = "".join(f"{length:>12}" for length in lengths)
+    length_headers += f"{overflow_header:>12}"
+
     print(
         f"{'':<20} {'':<5} {'':>10} "
         f"{'diff':>6} {'':>8} "
         f"{'':>10} "
         f"{'match':>12} {'':>8} "
         f"{'match':>12} {'':>8}"
+        f"{length_headers}"
     )
-    print("-" * 110)
+
+    print("-" * (110 + 12 * (len(lengths) + 1)))
 
     for sample in samples.values():
         for read, stats in sample.stats.items():
@@ -180,6 +221,33 @@ def print_results(samples):
 
             compared = stats["read_count"] - stats["length_diff_count"]
             diff_fraction = sample.length_diff_fraction(read)
+
+            sources = length_data[(sample.name, read)]
+            convert = sources["convert"]
+            bcl2fastq = sources["bcl2fastq"]
+
+            length_values = []
+
+            for length in lengths:
+                c = convert.get(length, 0)
+                b = bcl2fastq.get(length, 0)
+                value = f"{c:.0f}%" if abs(c - b) < 0.005 else f"{c:.0f}%/{b:.0f}%"
+                length_values.append(f"{value:>12}")
+
+            convert_overflow = sum(
+                percentage for length, percentage in convert.items()
+                if length not in lengths
+            )
+            bcl_overflow = sum(
+                percentage for length, percentage in bcl2fastq.items()
+                if length not in lengths
+            )
+
+            overflow_value = (
+                f"{convert_overflow:.0f}%"
+                if abs(convert_overflow - bcl_overflow) < 0.005
+                else f"{convert_overflow:.0f}%/{bcl_overflow:.0f}%"
+            )
 
             print(
                 f"{sample.name:<20} "
@@ -192,15 +260,21 @@ def print_results(samples):
                 f"{sample.base_match_fraction(read):>8.2%} "
                 f"{stats['qual_match_count']:>12} "
                 f"{sample.qual_match_fraction(read):>8.2%}"
+                + "".join(length_values)
+                + f"{overflow_value:>12}"
             )
 
 
 def save_diff_reads(samples, run_dir):
     data = {
-            sample.name: sample.to_json()
-            for sample in samples.values()
-            if sample.length_diff_reads
-            }
+        sample.name: sample.to_json()
+        for sample in samples.values()
+        if any(
+            stats.get("length_diff_reads")
+            for stats in sample.stats.values()
+        )
+    }
+
     with open(f"{run_dir}/length_diff_reads.json", "w") as f:
         json.dump(data, f, indent=2)
 

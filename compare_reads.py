@@ -1,6 +1,7 @@
+import argparse
+from collections import Counter
 import gzip
 import json
-import argparse
 from pathlib import Path
 
 
@@ -65,6 +66,10 @@ def fastq_reader(fastq_file, n_reads):
 def compare(sample, convert_file, bcl2fastq_file, n_reads):
     
     quality = QualityAnalyzer()
+    length_counts = {
+            "convert": Counter(),
+            "bcl2fastq": Counter(),
+        }
 
     results = {
     "read_count": 0,
@@ -85,7 +90,10 @@ def compare(sample, convert_file, bcl2fastq_file, n_reads):
             raise ValueError(
                 f"Read order differs: {convert_name} != {bcl_name}"
             )
-        
+
+        length_counts["convert"][len(convert_seq)] += 1
+        length_counts["bcl2fastq"][len(bcl_seq)] += 1
+
         quality.add_read(bcl_name, bcl_qual)
         results["read_count"] += 1
 
@@ -118,9 +126,14 @@ def compare(sample, convert_file, bcl2fastq_file, n_reads):
 
         results["base_match_count"] += base_match == string_length
         results["qual_match_count"] += qual_match == string_length
-        
+ 
         if results["read_count"]  % 100000000 == 0:
             print(f"Parsed {results['read_count']} reads from {sample}")
+
+    results["length_counts"] = {
+        source: dict(counts)
+        for source, counts in length_counts.items()
+    }
 
     results["quality"] = quality.results()
     return results
