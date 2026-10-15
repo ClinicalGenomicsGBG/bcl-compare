@@ -153,66 +153,50 @@ def finalize_results(run_dir, samples=None):
     return samples
 
 
-def print_results(samples):
-    threshold = 5
-
-    length_data = {
-        (sample.name, read): {
-            source: sample.length_percentages(read, source)
-            for source in ("convert", "bcl2fastq")
-        }
+def get_headers(samples, threshold=5):
+    lengths = {
+        length
         for sample in samples.values()
         for read in ("R1", "R2")
+        for source in ("convert", "bcl2fastq")
+        for length, percentage in sample.length_percentages(
+            read, source
+        ).items()
+        if percentage > threshold
     }
 
-    lengths = sorted(
-        {
-            length
-            for sources in length_data.values()
-            for counts in sources.values()
-            for length, percentage in counts.items()
-            if percentage > threshold
-        },
-        reverse=True,
+    filtered_lengths = {
+        length
+        for sample in samples.values()
+        for read in ("R1", "R2")
+        for source in ("convert", "bcl2fastq")
+        for length, percentage in sample.length_percentages(
+            read, source
+        ).items()
+        if 0 < percentage <= threshold
+    }
+
+    lengths = sorted(lengths, reverse=True)
+
+    overflow_header = (
+        f"≤{max(filtered_lengths)}"
+        if filtered_lengths
+        else "Other"
     )
 
-    overflow_lengths = [
-        length
-        for sources in length_data.values()
-        for counts in sources.values()
-        for length, percentage in counts.items()
-        if percentage <= threshold
+    headers = [
+        "Sample", "Read", "Reads", "Len Δ", "Diff %",
+        "Compared", "Seq match", "Seq %",
+        "Qual match", "Qual %",
+        *map(str, lengths),
+        overflow_header,
     ]
 
-    overflow_header = f"<={max(overflow_lengths)}" if overflow_lengths else "Other"
-    length_width = 12 * (len(lengths) + 1)
+    return headers, lengths
 
-    base_headers = (
-        f"{'Sample':<20} {'Read':<5} {'Reads':>10} "
-        f"{'Length':>6} {'Diff %':>8} "
-        f"{'Compared':>10} "
-        f"{'Sequence':>12} {'Seq %':>8} "
-        f"{'Quality':>12} {'Qual %':>8} "
-    )
 
-    print(
-        base_headers
-        + f"{'Read length distribution':^{length_width}}"
-    )
-
-    length_headers = "".join(f"{length:>12}" for length in lengths)
-    length_headers += f"{overflow_header:>12}"
-
-    print(
-        f"{'':<20} {'':<5} {'':>10} "
-        f"{'diff':>6} {'':>8} "
-        f"{'':>10} "
-        f"{'match':>12} {'':>8} "
-        f"{'match':>12} {'':>8}"
-        f"{length_headers}"
-    )
-
-    print("-" * (110 + 12 * (len(lengths) + 1)))
+def get_rows(samples, lengths):
+    rows = []
 
     for sample in samples.values():
         for read, stats in sample.stats.items():
@@ -222,47 +206,98 @@ def print_results(samples):
             compared = stats["read_count"] - stats["length_diff_count"]
             diff_fraction = sample.length_diff_fraction(read)
 
-            sources = length_data[(sample.name, read)]
-            convert = sources["convert"]
-            bcl2fastq = sources["bcl2fastq"]
+            convert = sample.length_percentages(read, "convert")
+            bcl2fastq = sample.length_percentages(read, "bcl2fastq")
 
             length_values = []
 
             for length in lengths:
                 c = convert.get(length, 0)
                 b = bcl2fastq.get(length, 0)
-                value = f"{c:.0f}%" if abs(c - b) < 0.005 else f"{c:.0f}%/{b:.0f}%"
-                length_values.append(f"{value:>12}")
+
+                value = (
+                    f"{c:.1f}%"
+                    if round(c, 1) == round(b, 1)
+                    else f"{c:.1f}%/{b:.1f}%"
+                )
+                length_values.append(value)
 
             convert_overflow = sum(
-                percentage for length, percentage in convert.items()
+                percentage
+                for length, percentage in convert.items()
                 if length not in lengths
             )
-            bcl_overflow = sum(
-                percentage for length, percentage in bcl2fastq.items()
+            bcl2fastq_overflow = sum(
+                percentage
+                for length, percentage in bcl2fastq.items()
                 if length not in lengths
             )
 
             overflow_value = (
-                f"{convert_overflow:.0f}%"
-                if abs(convert_overflow - bcl_overflow) < 0.005
-                else f"{convert_overflow:.0f}%/{bcl_overflow:.0f}%"
+                f"{convert_overflow:.1f}%"
+                if abs(convert_overflow - bcl2fastq_overflow) < 0.005
+                else f"{convert_overflow:.1f}%/{bcl2fastq_overflow:.1f}%"
             )
 
-            print(
-                f"{sample.name:<20} "
-                f"{read:<5} "
-                f"{stats['read_count']:>10} "
-                f"{stats['length_diff_count']:>6} "
-                f"{'-' if diff_fraction == 0 else f'{diff_fraction:.5%}':>8} "
-                f"{compared:>10} "
-                f"{stats['base_match_count']:>12} "
-                f"{sample.base_match_fraction(read):>8.2%} "
-                f"{stats['qual_match_count']:>12} "
-                f"{sample.qual_match_fraction(read):>8.2%}"
-                + "".join(length_values)
-                + f"{overflow_value:>12}"
-            )
+            rows.append([
+                sample.name,
+                read,
+                stats["read_count"],
+                stats["length_diff_count"],
+                "-" if diff_fraction == 0 else f"{diff_fraction:.5%}",
+                compared,
+                stats["base_match_count"],
+                f"{sample.base_match_fraction(read):.2%}",
+                stats["qual_match_count"],
+                f"{sample.qual_match_fraction(read):.2%}",
+                *length_values,
+                overflow_value,
+            ])
+
+    return rows
+
+
+def prepare_results(samples):
+    headers = get_headers(samples)
+    rows = get_rows(samples, headers)
+    return headers, rows
+
+
+def print_markdown_table(headers, rows):
+    print(" | ".join(headers))
+    print(" | ".join("---" for _ in headers))
+
+    for row in rows:
+        print(" | ".join(str(value) for value in row))
+
+
+def print_table(headers, rows):
+    widths = [
+        max(len(str(header)), *(len(str(row[i])) for row in rows))
+        for i, header in enumerate(headers)
+    ]
+
+    def format_row(row):
+        return "  ".join(
+            f"{str(value):<{widths[i]}}"
+            for i, value in enumerate(row)
+        )
+
+    header = format_row(headers)
+    print(header)
+    print("-" * len(header))
+
+    for row in rows:
+        print(format_row(row))
+
+
+def print_results(samples, markdown=False):
+    headers, lengths = get_headers(samples)
+    rows = get_rows(samples, lengths)
+    if markdown:
+        print_markdown_table(headers, rows)
+    else:
+        print_table(headers, rows)
 
 
 def save_diff_reads(samples, run_dir):
@@ -290,6 +325,8 @@ if __name__ == "__main__":
     parser.add_argument("-d", "--one_direction", default=False, action="store_true",help="Compare R1-files only")
     parser.add_argument("-s", "--save_reads", default=False, action="store_true", help="Save a file with reads of different length")
     parser.add_argument("-f", "--finalize_only", default=False, action="store_true", help="Output results from a previous analysis only")
+    parser.add_argument("-m", "--markdown", default=False, action="store_true", help="Output the results table in markdown format")
+
 
     args = parser.parse_args()
 
@@ -317,4 +354,4 @@ if __name__ == "__main__":
         print("Saving reads of different length to file\n")
         save_diff_reads(samples, args.run_dir)
 
-    print_results(samples)
+    print_results(samples, args.markdown)
