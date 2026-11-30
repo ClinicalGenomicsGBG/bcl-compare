@@ -60,10 +60,10 @@ jobs:
             }
 
             // Only process PRs targeting main
-#            if (pr.base.ref !== "main") {
-#              core.info("PR does not target main. Skipping.");
-#              return;
-#            }
+            //if (pr.base.ref !== "main") {
+            //  core.info("PR does not target main. Skipping.");
+            //  return;
+            //}
 
             const body = pr.body || "";
 			
