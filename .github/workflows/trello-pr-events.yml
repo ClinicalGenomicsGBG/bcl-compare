@@ -1,0 +1,133 @@
+name: Move Trello card on PR events
+
+on:
+  pull_request:
+    types: [opened, closed]
+#    branches:
+#      - main
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  move-trello-card:
+    if: |
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request_review' &&
+       (github.event.review.state == 'approved' ||
+        github.event.review.state == 'changes_requested'))
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Find and move Trello card
+        uses: actions/github-script@v7
+        env:
+          TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
+          TRELLO_API_TOKEN: ${{ secrets.TRELLO_API_TOKEN }}
+          TRELLO_BOARD_ID: 6863ca55f666e57479d3c6fd
+          TRELLO_REVIEW_LIST_ID: 6863ca55f666e57479d3c6f9
+          TRELLO_CHANGES_REQUESTED_LIST_ID: YOUR_CHANGES_REQUESTED_LIST_ID
+          TRELLO_CANCELED_LIST_ID: 6a0c5551d4641be3faad6d72
+          TRELLO_APPROVED_LIST_ID: 69faf92c34ad71ca69375529
+        with:
+          script: |
+            const event = context.eventName;
+            const pr = context.payload.pull_request;
+
+            let targetListId;
+
+            if (event === "pull_request") {
+              if (context.payload.action === "opened") {
+                targetListId = process.env.TRELLO_REVIEW_LIST_ID;
+              } else if (
+                context.payload.action === "closed" &&
+                !pr.merged
+              ) {
+                targetListId = process.env.TRELLO_CANCELED_LIST_ID;
+              } else {
+                core.info("No action required.");
+                return;
+              }
+            } else {
+              const state = context.payload.review.state;
+
+              if (state === "approved") {
+                targetListId = process.env.TRELLO_APPROVED_LIST_ID;
+              } else if (state === "changes_requested") {
+                targetListId = process.env.TRELLO_CHANGES_REQUESTED_LIST_ID;
+              } else {
+                return;
+              }
+            }
+
+            // Only process PRs targeting main
+#            if (pr.base.ref !== "main") {
+#              core.info("PR does not target main. Skipping.");
+#              return;
+#            }
+
+            const body = pr.body || "";
+			
+			//Find issues in the PR-body (Closes #000, Fixed: #111)
+            const references = [
+              ...body.matchAll(
+                /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#(\d+)\b/gi
+              )
+            ];
+			
+			 // Get all issue numbers and remove duplicates. (['000', '111'])
+            const issueNumbers = [
+              ...new Set(references.map(match => match[1]))
+            ];
+
+            if (issueNumbers.length === 0) {
+              core.setFailed("No linked issue found in PR description.");
+              return;
+            }
+
+            const auth = new URLSearchParams({
+              key: process.env.TRELLO_API_KEY,
+              token: process.env.TRELLO_API_TOKEN
+            });
+
+			// Fetch all cards
+            const response = await fetch(
+              `https://api.trello.com/1/boards/${process.env.TRELLO_BOARD_ID}/cards?${auth}&fields=id,name`
+            );
+
+            if (!response.ok) {
+              throw new Error(`Trello request failed: ${response.status}`);
+            }
+
+            const cards = await response.json();
+
+			// Loop over all cards and check if they have an issue in the PR
+            for (const issueNumber of issueNumbers) {
+              const matches = cards.filter(card =>
+                card.name.startsWith(`#${issueNumber} `)
+              );
+
+              if (matches.length !== 1) {
+                throw new Error(
+                  `Expected one card for issue #${issueNumber}, found ${matches.length}`
+                );
+              }
+
+              const card = matches[0];
+
+              const updateParams = new URLSearchParams({
+                key: process.env.TRELLO_API_KEY,
+                token: process.env.TRELLO_API_TOKEN,
+                idList: targetListId
+              });
+
+              const updateResponse = await fetch(
+                `https://api.trello.com/1/cards/${card.id}?${updateParams}`,
+                { method: "PUT" }
+              );
+
+              if (!updateResponse.ok) {
+                throw new Error(`Could not move Trello card ${card.name}`);
+              }
+
+              core.info(`Moved ${card.name} to target list.`);
+            }
