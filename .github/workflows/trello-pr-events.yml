@@ -65,14 +65,14 @@ jobs:
             //}
 
             const body = pr.body || "";
-			
+
             // Find issues in the PR-body (Closes #000, Fixed: #111)
             const references = [
               ...body.matchAll(
                 /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#(\d+)\b/gi
               )
             ];
-			
+
             // Get all issue numbers and remove duplicates. (['000', '111'])
             const issueNumbers = [
               ...new Set(references.map(match => match[1]))
