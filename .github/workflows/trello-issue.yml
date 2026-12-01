@@ -1,17 +1,19 @@
-name: Create Trello card
+name: Manage Trello cards on Issue events
 
 on:
   issues:
-    types: [opened]
+    types: [opened, closed]
 
 permissions:
   issues: write
 
 jobs:
-  create-trello-card:
+  manage-trello-card:
     runs-on: ubuntu-latest
+
     steps:
       - name: Create Trello card
+        if: github.event.action == 'opened'
         uses: Yleisradio/github-action-trello-integration@v1.1.1
         with:
           action: issue_opened_create_card
@@ -64,7 +66,7 @@ jobs:
             const card = matches[0];
             const labelId = process.env.TRELLO_LABEL_ID;
 
-            // Avoid adding the same label twice
+            // Avoid adding the same label twice, if that is even possible
             if (card.idLabels.includes(labelId)) {
               core.info(`Label already exists on ${card.name}.`);
               return;
@@ -86,3 +88,76 @@ jobs:
             }
 
             core.info(`Added label to ${card.name}.`);
+
+      - name: Move Trello card on cloed issue
+        if: github.event.action == 'closed'
+        uses: actions/github-script@v7
+        env:
+          TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
+          TRELLO_API_TOKEN: ${{ secrets.TRELLO_API_TOKEN }}
+          TRELLO_BOARD_ID: 6863ca55f666e57479d3c6fd
+          TRELLO_LABEL_ID: 6878eec90488cc87f6c6ab60
+          TRELLO_CANCELED_LIST_ID: 6a0c5551d4641be3faad6d72
+          TRELLO_DONE_LIST_ID: 69faf92c34ad71ca69375529
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const issueNumber = issue.number;
+
+            const targetListId =
+              issue.state_reason === "not_planned"
+                ? process.env.TRELLO_CANCELED_LIST_ID
+                : process.env.TRELLO_DONE_LIST_ID;
+
+            const auth = new URLSearchParams({
+              key: process.env.TRELLO_API_KEY,
+              token: process.env.TRELLO_API_TOKEN
+            });
+
+            // Fetch cards
+            const response = await fetch(
+              `https://api.trello.com/1/boards/${process.env.TRELLO_BOARD_ID}/cards?${auth}&fields=id,name,idList,idLabels`
+            );
+
+            if (!response.ok) {
+              throw new Error(`Trello request failed: ${response.status}`);
+            }
+
+            const cards = await response.json();
+
+            // Find the card for this issue with the required label
+            const matches = cards.filter(card =>
+              card.name.startsWith(`[#${issueNumber}]`) &&
+              card.idLabels.includes(process.env.TRELLO_LABEL_ID)
+            );
+
+            if (matches.length !== 1) {
+              throw new Error(
+                `Expected one card for issue #${issueNumber}, found ${matches.length}`
+              );
+            }
+
+            const card = matches[0];
+
+            if (card.idList === targetListId) {
+              const listName = lists.find(list => list.id === card.idList)?.name;
+              core.info(`Skipping ${card.name}: already in "$(listName)".`);
+              return;
+            }
+
+            // Move card
+            const updateParams = new URLSearchParams({
+              ...Object.fromEntries(auth),
+              idList: targetListId
+            });
+
+            const updateResponse = await fetch(
+              `https://api.trello.com/1/cards/${card.id}?${updateParams}`,
+              { method: "PUT" }
+            );
+
+            if (!updateResponse.ok) {
+              throw new Error(`Could not move Trello card ${card.name}`);
+            }
+
+            core.info(`Moved ${card.name} to ${issue.state_reason === "not_planned" ? "Canceled" : "Done"}.`);
