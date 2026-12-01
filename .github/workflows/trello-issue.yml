@@ -25,6 +25,7 @@ jobs:
           TRELLO_LIST_ID: 6863ca55f666e57479d3c6f5
 
       - name: Add Trello label
+        if: github.event.action == 'opened'
         uses: actions/github-script@v7
         env:
           TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
@@ -66,12 +67,6 @@ jobs:
             const card = matches[0];
             const labelId = process.env.TRELLO_LABEL_ID;
 
-            // Avoid adding the same label twice, if that is even possible
-            if (card.idLabels.includes(labelId)) {
-              core.info(`Label already exists on ${card.name}.`);
-              return;
-            }
-
             // Add the label
             const labelParams = new URLSearchParams({
               ...Object.fromEntries(auth),
@@ -89,6 +84,96 @@ jobs:
             }
 
             core.info(`Added label to ${card.name}.`);
+
+      - name: Set Trello priority
+        if: github.event.action == 'opened'
+        uses: actions/github-script@v7
+        env:
+          TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
+          TRELLO_API_TOKEN: ${{ secrets.TRELLO_API_TOKEN }}
+          TRELLO_BOARD_ID: 6863ca55f666e57479d3c6fd
+          TRELLO_PRIORITY_FIELD_ID: 68e7b23d8a3ace4197942f6e
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const issueNumber = issue.number;
+
+            // Extract priority from a standalone line
+            const match = (issue.body || "").match(
+              /^[ \t]*Priority[ \t]+(Not Sure|Lowest|Low|Medium|High|Highest)[ \t]*$/im
+            );
+
+            const priority = match ? match[1] : "Low";
+
+            core.info(`Setting priority to: ${priority}`);
+
+            const auth = new URLSearchParams({
+              key: process.env.TRELLO_API_KEY,
+              token: process.env.TRELLO_API_TOKEN
+            });
+
+            // Find the newly created Trello card
+            const cardsResponse = await fetch(
+              `https://api.trello.com/1/boards/${process.env.TRELLO_BOARD_ID}/cards?${auth}&fields=id,name`
+            );
+
+            if (!cardsResponse.ok) {
+              throw new Error(`Could not fetch Trello cards: ${cardsResponse.status}`);
+            }
+
+            const cards = await cardsResponse.json();
+
+            const matches = cards.filter(card =>
+              card.name.startsWith(`[#${issueNumber}]`)
+            );
+
+            if (matches.length !== 1) {
+              throw new Error(
+                `Expected one Trello card for issue #${issueNumber}, found ${matches.length}`
+              );
+            }
+
+            const card = matches[0];
+
+            // Fetch available priority options
+            const optionsResponse = await fetch(
+              `https://api.trello.com/1/customFields/${process.env.TRELLO_PRIORITY_FIELD_ID}/options?${auth}`
+            );
+
+            if (!optionsResponse.ok) {
+              throw new Error(`Could not fetch priority options: ${optionsResponse.status}`);
+            }
+
+            const options = await optionsResponse.json();
+
+            const option = options.find(
+              option => option.value.text.toLowerCase() === priority.toLowerCase()
+            );
+
+            if (!option) {
+              throw new Error(`Priority option "${priority}" not found in Trello.`);
+            }
+
+            // Set the custom field
+            const updateResponse = await fetch(
+              `https://api.trello.com/1/cards/${card.id}/customField/${process.env.TRELLO_PRIORITY_FIELD_ID}/item?${auth}`,
+              {
+                method: "PUT",
+                headers: {
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                  idValue: option.id
+                })
+              }
+            );
+
+            if (!updateResponse.ok) {
+              const error = await updateResponse.text();
+              throw new Error(`Could not set priority: ${error}`);
+            }
+
+            core.info(`Set ${card.name} priority to ${priority}.`);
 
       - name: Move Trello card on cloed issue
         if: github.event.action == 'closed'
