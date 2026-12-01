@@ -3,7 +3,7 @@ name: Move Trello card on PR events
 
 on:
   pull_request:
-    types: [opened, closed]
+    types: [closed, review_requested]
   pull_request_review:
     types: [submitted]
 
@@ -36,7 +36,7 @@ jobs:
             const pr = context.payload.pull_request;
 
             if (event === "pull_request") {
-              if (context.payload.action === "opened") {
+              if (context.payload.action === "review_requested") {
                 targetListId = process.env.TRELLO_REVIEW_LIST_ID;
 
               } else if (context.payload.action === "closed") {
