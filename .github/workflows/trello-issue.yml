@@ -163,7 +163,7 @@ jobs:
                   "Content-Type": "application/json"
                 },
                 body: JSON.stringify({
-                  idValue: option.id
+                  idValue: option._id
                 })
               }
             );
