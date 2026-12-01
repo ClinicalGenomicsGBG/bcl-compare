@@ -84,7 +84,8 @@ jobs:
             );
 
             if (!labelResponse.ok) {
-              throw new Error(`Could not add label to ${card.name}`);
+              const error = await labelResponse.text();
+              throw new Error(`Could not add label: ${labelResponse.status} ${error}`);
             }
 
             core.info(`Added label to ${card.name}.`);
