@@ -22,6 +22,7 @@ jobs:
         env:
           TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
           TRELLO_API_TOKEN: ${{ secrets.TRELLO_API_TOKEN }}
+          TRELLO_LABEL_ID: 6878eec90488cc87f6c6ab60
           TRELLO_BOARD_ID: 6863ca55f666e57479d3c6fd
           TRELLO_REVIEW_LIST_ID: 6863ca55f666e57479d3c6f9
           TRELLO_CHANGES_REQUESTED_LIST_ID: 69f8b151a084b53842276d9a
@@ -102,7 +103,8 @@ jobs:
             // Loop over all cards and check if they have an issue in the PR
             for (const issueNumber of issueNumbers) {
               const matches = cards.filter(card =>
-                card.name.startsWith(`#${issueNumber} `)
+                card.name.startsWith(`[#${issueNumber}]`) &&
+                card.idLabels.includes(process.env.TRELLO_LABEL_ID)
               );
 
               if (matches.length !== 1) {
