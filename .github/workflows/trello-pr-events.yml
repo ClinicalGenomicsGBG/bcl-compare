@@ -79,7 +79,7 @@ jobs:
             ];
 
             if (issueNumbers.length === 0) {
-              core.info("No linked issues found in PR description. Nothing to move.");
+              core.info("No issues found in PR description.");
               return;
             }
 
