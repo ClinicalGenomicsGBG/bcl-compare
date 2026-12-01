@@ -23,66 +23,66 @@ jobs:
           TRELLO_LIST_ID: 6863ca55f666e57479d3c6f5
 
       - name: Add Trello label
-      uses: actions/github-script@v7
-      env:
-        TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
-        TRELLO_API_TOKEN: ${{ secrets.TRELLO_API_TOKEN }}
-        TRELLO_BOARD_ID: 6863ca55f666e57479d3c6fd
-        TRELLO_LABEL_ID: YOUR_TRELLO_LABEL_ID
-      with:
-        script: |
-          const issueNumber = context.payload.issue.number;
+        uses: actions/github-script@v7
+        env:
+          TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
+          TRELLO_API_TOKEN: ${{ secrets.TRELLO_API_TOKEN }}
+          TRELLO_BOARD_ID: 6863ca55f666e57479d3c6fd
+          TRELLO_LABEL_ID: YOUR_TRELLO_LABEL_ID
+        with:
+          script: |
+            const issueNumber = context.payload.issue.number;
 
-          const auth = new URLSearchParams({
-            key: process.env.TRELLO_API_KEY,
-            token: process.env.TRELLO_API_TOKEN
-          });
+            const auth = new URLSearchParams({
+              key: process.env.TRELLO_API_KEY,
+              token: process.env.TRELLO_API_TOKEN
+            });
 
-          // Find the card created by the previous step
-          // Get all cards
-          const response = await fetch(
-            `https://api.trello.com/1/boards/${process.env.TRELLO_BOARD_ID}/cards?${auth}&fields=id,name,idLabels`
-          );
-
-          if (!response.ok) {
-            throw new Error(`Trello request failed: ${response.status}`);
-          }
-
-          const cards = await response.json();
-
-          // Find card with current issueNumber
-          const matches = cards.filter(card =>
-            card.name.startsWith(`[#${issueNumber}]`)
-          );
-
-          if (matches.length !== 1) {
-            throw new Error(
-              `Expected one Trello card for issue #${issueNumber}, found ${matches.length}`
+            // Find the card created by the previous step
+            // Get all cards
+            const response = await fetch(
+              `https://api.trello.com/1/boards/${process.env.TRELLO_BOARD_ID}/cards?${auth}&fields=id,name,idLabels`
             );
-          }
 
-          const card = matches[0];
-          const labelId = process.env.TRELLO_LABEL_ID;
+            if (!response.ok) {
+              throw new Error(`Trello request failed: ${response.status}`);
+            }
 
-          // Avoid adding the same label twice
-          if (card.idLabels.includes(labelId)) {
-            core.info(`Label already exists on ${card.name}.`);
-            return;
-          }
+            const cards = await response.json();
 
-          // Add the label
-          const labelParams = new URLSearchParams({
-            ...Object.fromEntries(auth),
-            value: labelId
-          });
+            // Find card with current issueNumber
+            const matches = cards.filter(card =>
+              card.name.startsWith(`[#${issueNumber}]`)
+            );
 
-          const labelResponse = await fetch(
-            `https://api.trello.com/1/cards/${card.id}/idLabels?${labelParams}`,
-            { method: "POST" }
-          );
+            if (matches.length !== 1) {
+              throw new Error(
+                `Expected one Trello card for issue #${issueNumber}, found ${matches.length}`
+              );
+            }
 
-          if (!labelResponse.ok) {
-            throw new Error(`Could not add label to ${card.name}`);
-          }
+            const card = matches[0];
+            const labelId = process.env.TRELLO_LABEL_ID;
 
-          core.info(`Added label to ${card.name}.`);
+            // Avoid adding the same label twice
+            if (card.idLabels.includes(labelId)) {
+              core.info(`Label already exists on ${card.name}.`);
+              return;
+            }
+
+            // Add the label
+            const labelParams = new URLSearchParams({
+              ...Object.fromEntries(auth),
+              value: labelId
+            });
+
+            const labelResponse = await fetch(
+              `https://api.trello.com/1/cards/${card.id}/idLabels?${labelParams}`,
+              { method: "POST" }
+            );
+
+            if (!labelResponse.ok) {
+              throw new Error(`Could not add label to ${card.name}`);
+            }
+
+            core.info(`Added label to ${card.name}.`);
