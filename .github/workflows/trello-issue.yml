@@ -170,6 +170,7 @@ jobs:
 
             if (!updateResponse.ok) {
               const error = await updateResponse.text();
+              core.info(`Matched option: ${JSON.stringify(option)}`);
               throw new Error(`Could not set priority: ${error}`);
             }
 
