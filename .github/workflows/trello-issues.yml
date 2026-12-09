@@ -296,12 +296,34 @@ jobs:
               } else if (context.payload.action === "closed") {
                 if (!pr.merged) {
                   targetListId = process.env.TRELLO_BACKLOG_LIST_ID;
-                } else {
-                  core.info("PR merged. The issue workflow will move any linked Trello card to 'Done' when issues are closed.");
+
+                } else if (pr.base.ref === "main") {
+                  core.info("PR merged into main.");
+                  core.info("Any linked active Trello card will be moved to 'Done' by job 'Move Trello card on closed issue' when issues are closed.");
+                  return;
+
+                } else if (pr.base.ref === "development") {
+                  core.info("PR merged into development. Closing linked issues.");
+
+                  for (const issueNumber of issueNumbers) {
+                    await github.rest.issues.update({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      issue_number: Number(issueNumber),
+                      state: "closed",
+                      state_reason: "completed"
+                    });
+                  }
+                  core.info("Any linked active Trello cards will be moved to 'Done' by job 'Move Trello card on closed issue'");
+                  return;
+
+                } else { 
+                  core.info(`PR merged into ${pr.base.ref}. Any linked Trello cards will remain in current list`);
                   return;
                 }
               }
-              // If Review Request
+
+            // If Review Request
             } else {
               const state = context.payload.review.state;
 
@@ -320,6 +342,7 @@ jobs:
               }
             }
 
+            // Move linked cards to targetList
             const auth = new URLSearchParams({
               key: process.env.TRELLO_API_KEY,
               token: process.env.TRELLO_API_TOKEN
