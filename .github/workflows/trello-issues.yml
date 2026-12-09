@@ -186,7 +186,7 @@ jobs:
             core.info(`Set ${card.name} priority to ${priority}.`);
 
       - name: Move Trello card on closed issue
-        if: github.event.action == 'closed'
+        if: github.event_name == 'issues' && github.event.action == 'closed'
         uses: actions/github-script@v8
 
         with:
