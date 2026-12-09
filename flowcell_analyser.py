@@ -77,11 +77,12 @@ def print_stats(tile_qualities):
 
 def main():
     parser = argparse.ArgumentParser(
-    description=(
-        "Visualize per-tile mean quality scores from sequencing run results. "
-        "Displays a color-coded overview of tile quality across lanes, surfaces "
-        "and swaths, along with summary statistics. Optionally prints the "
-        "mean quality value for each tile."
+        description=(
+            "Visualize per-tile mean quality scores from sequencing run results. "
+            "Displays a color-coded overview of tile quality across lanes, surfaces "
+            "and swaths, along with summary statistics. Optionally prints the "
+            "mean quality value for each tile."
+        )
     )
     parser.add_argument("-r", "--run_dir", type=Path, help="Directory containing the results folder from bcl-compare.",)
     parser.add_argument("-p", "--print_values", default=False, action="store_true", help="Print mean quality values alongside the color-coded tile overview.")
