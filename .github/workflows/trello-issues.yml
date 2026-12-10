@@ -306,13 +306,14 @@ jobs:
                   core.info("PR merged into development. Closing linked issues.");
 
                   for (const issueNumber of issueNumbers) {
-                    await github.rest.issues.update({
+                    const response = await github.rest.issues.update({
                       owner: context.repo.owner,
                       repo: context.repo.repo,
                       issue_number: Number(issueNumber),
                       state: "closed",
                       state_reason: "completed"
                     });
+                  core.info(`Closed issue #${issueNumber}. State: ${response.data.state}`);
                   }
                   core.info("Any linked active Trello cards will be moved to 'Done' by job 'Move Trello card on closed issue'");
                   return;
