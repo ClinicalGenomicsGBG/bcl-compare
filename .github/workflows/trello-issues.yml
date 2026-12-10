@@ -274,7 +274,7 @@ jobs:
 
             const references = [
               ...body.matchAll(
-                /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#(\d+)\b/gi
+                /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*#(\d+)\b/gi
               )
             ];
 
@@ -406,5 +406,5 @@ jobs:
                 throw new Error(`Could not move Trello card ${card.name}`);
               }
 
-              core.info(`Moved ${card.name} to "${targetList.name}".`);
+              core.info(`Moved "${card.name}" to "${targetList.name}".`);
             }
