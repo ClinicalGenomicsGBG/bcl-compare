@@ -31,7 +31,7 @@ env:
   TRELLO_PRIORITY_FIELD_ID: 68e7b23d8a3ace4197942f6e
 
 jobs:
-  manage-trello-card:
+  manage-trello-cards-on-issues:
     runs-on: ubuntu-latest
 
     steps:
@@ -251,7 +251,7 @@ jobs:
 
             core.info(`Moved ${card.name} to ${issue.state_reason === "not_planned" ? "Canceled" : "Done"}.`);
 
-  move-trello-card:
+  manage-trello-cards-on-PR:
     if: |
       github.event_name == 'pull_request' ||
       (github.event_name == 'pull_request_review' &&
@@ -291,10 +291,12 @@ jobs:
             // If Pull Request
             if (event === "pull_request") {
               if (context.payload.action === "review_requested") {
+                core.info("Review requested.")
                 targetListId = process.env.TRELLO_REVIEW_LIST_ID;
 
               } else if (context.payload.action === "closed") {
                 if (!pr.merged) {
+                  core.info("PR closed but not merged.")
                   targetListId = process.env.TRELLO_BACKLOG_LIST_ID;
 
                 } else if (pr.base.ref === "main") {
@@ -303,7 +305,7 @@ jobs:
                   return;
 
                 } else if (pr.base.ref === "development") {
-                  core.info("PR merged into development. Closing linked issues.");
+                  core.info("PR merged into development.");
 
                   for (const issueNumber of issueNumbers) {
                     await github.rest.issues.update({
@@ -313,11 +315,9 @@ jobs:
                       state: "closed",
                       state_reason: "completed"
                     });
-
                   core.info(`Closed issue #${issueNumber}.`);
                   }
                   targetListId = process.env.TRELLO_DONE_LIST_ID;
-                  core.info("Any linked active Trello cards will be moved to 'Done'...");
 
                 } else { 
                   core.info(`PR merged into ${pr.base.ref}. Any linked Trello cards will remain in current list`);
@@ -330,7 +330,8 @@ jobs:
               const state = context.payload.review.state;
 
               if (state === "approved") {
-                core.info("PR approved! The issue workflow will move any linked Trello cards to 'Done' when issues are closed.");
+                core.info("PR approved!");
+                core.info("Any Issues associated will be handled when PR is closed.");
                 return;
 
               } else if (state === "changes_requested") {
@@ -345,10 +346,22 @@ jobs:
             }
 
             // Move linked cards to targetList
+            // Set autentiation parameters
             const auth = new URLSearchParams({
               key: process.env.TRELLO_API_KEY,
               token: process.env.TRELLO_API_TOKEN
             });
+
+            // Get name of targetList
+            const listResponse = await fetch(
+              `https://api.trello.com/1/lists/${targetListId}?${auth}&fields=name`
+            );
+
+            if (!listResponse.ok) {
+              throw new Error(`Trello request failed: Could not fetch target list: ${listResponse.status}`);
+            }
+
+            const targetList = await listResponse.json();
 
             // Fetch all cards
             const response = await fetch(
@@ -356,7 +369,7 @@ jobs:
             );
 
             if (!response.ok) {
-              throw new Error(`Trello request failed: ${response.status}`);
+              throw new Error(`Trello request failed: Could not fetch cards: ${response.status}`);
             }
 
             const cards = await response.json();
@@ -376,21 +389,13 @@ jobs:
 
               const card = matches[0];
 
-              if (card.idList === process.env.TRELLO_DONE_LIST_ID) {
-                core.info(`Skipping ${card.name}: already Done.`);
-                continue;
-              }
-
               if (card.idList === targetListId) {
                 core.info(`Skipping ${card.name}: already in the target list.`);
                 continue;
               }
 
-              const updateParams = new URLSearchParams({
-                key: process.env.TRELLO_API_KEY,
-                token: process.env.TRELLO_API_TOKEN,
-                idList: targetListId
-              });
+              const updateParams = new URLSearchParams(auth);
+              updateParams.set("idList", targetListId);
 
               const updateResponse = await fetch(
                 `https://api.trello.com/1/cards/${card.id}?${updateParams}`,
@@ -401,5 +406,5 @@ jobs:
                 throw new Error(`Could not move Trello card ${card.name}`);
               }
 
-              core.info(`Moved ${card.name} to target list.`);
+              core.info(`Moved ${card.name} to "${targetList.name}".`);
             }
