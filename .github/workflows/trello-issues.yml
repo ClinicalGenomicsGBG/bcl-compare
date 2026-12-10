@@ -406,5 +406,5 @@ jobs:
                 throw new Error(`Could not move Trello card ${card.name}`);
               }
 
-              core.info(`Moved ${card.name} to "${targetList.name}".`);
+              core.info(`Moved "${card.name}" to "${targetList.name}".`);
             }
