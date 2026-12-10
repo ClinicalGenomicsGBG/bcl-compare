@@ -31,7 +31,7 @@ env:
   TRELLO_PRIORITY_FIELD_ID: 68e7b23d8a3ace4197942f6e
 
 jobs:
-  manage-trello-card:
+  manage-trello-cards-on-issues:
     runs-on: ubuntu-latest
 
     steps:
@@ -251,7 +251,7 @@ jobs:
 
             core.info(`Moved ${card.name} to ${issue.state_reason === "not_planned" ? "Canceled" : "Done"}.`);
 
-  move-trello-card:
+  manage-trello-cards-on-PR:
     if: |
       github.event_name == 'pull_request' ||
       (github.event_name == 'pull_request_review' &&
